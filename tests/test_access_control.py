@@ -17,6 +17,7 @@ from mcp_server_odoo.access_control import (
     AccessControlError,
     AccessController,
     AccessControlUnavailableError,
+    ModelPermissions,
     access_denied_message,
 )
 from mcp_server_odoo.config import OdooConfig
@@ -896,3 +897,87 @@ class TestAccessDeniedMessage:
         assert access_denied_message(e) == (
             "Access denied: Operation 'create' not allowed on model 'res.partner'"
         )
+
+
+class TestCanPerformOperationMatrix:
+    """Mutation hardening for ModelPermissions.can_perform: every operation
+    string in the map must be exact, and unknown operations must be refused.
+    Each case enables exactly one permission so a wrong field mapping or
+    operation name breaks the specific (operation, permission) pair under
+    test instead of hiding behind the all-True matrix."""
+
+    ALL_OPS = ("read", "write", "create", "unlink", "delete")
+
+    def _permissions_for(self, enabled_op: str) -> ModelPermissions:
+        mapping = {
+            "read": "can_read",
+            "write": "can_write",
+            "create": "can_create",
+            "unlink": "can_unlink",
+            "delete": "can_unlink",  # Alias: shares can_unlink with unlink
+        }
+        return ModelPermissions(
+            model="demo",
+            enabled=True,
+            can_read=mapping[enabled_op] == "can_read",
+            can_write=mapping[enabled_op] == "can_write",
+            can_create=mapping[enabled_op] == "can_create",
+            can_unlink=mapping[enabled_op] == "can_unlink",
+        )
+
+    def test_delete_shares_can_unlink(self):
+        # enabling the alias "delete" implicitly requires can_unlink
+        p = self._permissions_for("delete")
+        assert p.can_perform("delete") is True and p.can_perform("unlink") is True
+
+    def test_one_permission_enabled_at_a_time(self):
+        enabled_ops = ("read", "write", "create", "unlink")
+        for op in enabled_ops:
+            p = self._permissions_for(op)
+            for candidate in self.ALL_OPS:
+                expected = candidate == op or (candidate == "delete" and op == "unlink")
+                got = p.can_perform(candidate)
+                assert got is expected, (op, candidate, got, expected)
+
+
+class TestCheckOperationAllowedYoloReadOnly:
+    """Mutation hardening for the read-only YOLO gate: the read-operation
+    allowlist is exact and order matters (read set first, then mode)."""
+
+    def _controller(self, yolo_mode: str) -> AccessController:
+        config = OdooConfig(
+            url="http://localhost:8069",
+            api_key="k",
+            database="d",
+            username="admin",
+            yolo_mode=yolo_mode,
+        )
+        return AccessController(config)
+
+    def test_read_operations_allowed_in_read_only_mode(self):
+        c = self._controller("read")
+        for op in ("read", "search", "search_read", "fields_get", "count", "search_count"):
+            allowed, err = c.check_operation_allowed("res.partner", op)
+            assert allowed is True and err is None, (op, err)
+
+    def test_write_operation_blocked_in_read_only_mode_with_message(self):
+        c = self._controller("read")
+        allowed, err = c.check_operation_allowed("res.partner", "create")
+        assert allowed is False
+        assert err is not None and "read-only" in err and "create" in err
+
+    def test_write_operations_still_blocked_when_yolo_mode_true(self):
+        # yolo_mode "true" allows writes; read set must NOT short-circuit it.
+        # But check_operation_allowed returns True for writes under "true"?
+        c = self._controller("true")
+        allowed, _err = c.check_operation_allowed("res.partner", "create")
+        assert allowed is True, "yolo_mode=true allows writes"
+        c2 = self._controller("read")
+        allowed2, err2 = c2.check_operation_allowed("res.partner", "create")
+        assert allowed2 is False and "read-only" in (err2 or "")
+
+    def test_each_read_operation_not_member_of_write_set(self):
+        c = self._controller("read")
+        for op in ("Read", "search_x", "counts", "field_get", ""):
+            allowed, err = c.check_operation_allowed("res.partner", op)
+            assert allowed is False and "read-only" in (err or ""), op

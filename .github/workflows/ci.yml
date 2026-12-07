@@ -32,10 +32,11 @@ jobs:
       with:
         version: "latest"
         enable-cache: true
+        cache-dependency-glob: uv.lock
 
     - name: Install dependencies
       run: |
-        uv pip install --system -e ".[dev]"
+        uv pip install --system --cache-dir "$UV_CACHE_DIR" -e ".[dev]"
 
     - name: Check code formatting with Ruff
       run: |
@@ -69,10 +70,11 @@ jobs:
       with:
         version: "latest"
         enable-cache: true
+        cache-dependency-glob: uv.lock
 
     - name: Install dependencies
       run: |
-        uv pip install --system -e ".[dev]"
+        uv pip install --system --cache-dir "$UV_CACHE_DIR" -e ".[dev]"
 
     - name: Run unit tests with coverage
       run: |
@@ -139,10 +141,11 @@ jobs:
       with:
         version: "latest"
         enable-cache: true
+        cache-dependency-glob: uv.lock
 
     - name: Install dependencies
       run: |
-        uv pip install --system -e ".[dev]"
+        uv pip install --system --cache-dir "$UV_CACHE_DIR" -e ".[dev]"
 
     - name: Start Odoo and initialize database
       run: |
@@ -283,10 +286,11 @@ jobs:
       with:
         version: "latest"
         enable-cache: true
+        cache-dependency-glob: uv.lock
 
     - name: Install dependencies
       run: |
-        uv pip install --system -e ".[dev]"
+        uv pip install --system --cache-dir "$UV_CACHE_DIR" -e ".[dev]"
 
     - name: Build Odoo image with the module's Python dependencies
       run: |

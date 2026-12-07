@@ -54,6 +54,12 @@ class Match:
     regex: str = ""
     forbidden: str = ""
     expected_prefix: str = ""
+    # For text rules: True means the regex matches an import statement, so
+    # findings on a line inside a working ``try/except ImportError`` fallback
+    # are noise from the other side of the shim. Import-shape rules opt in;
+    # every other text rule keeps firing on guarded lines (e.g. an unrelated
+    # ``record.datas`` mention inside a try block is still worth reporting).
+    skip_in_guarded_import: bool = False
 
     def compiled(self) -> Optional[re.Pattern[str]]:
         if self.kind == "text" and self.regex:
@@ -370,7 +376,11 @@ CORS_MAX_AGE_MOVED = Rule(
         "whole registry and takes the database down, not just the module."
     ),
     doc="https://www.odoo.com/documentation/20.0/developer/reference/http.html",
-    match=Match(kind="text", regex=r"from\s+odoo\.http\s+import\s+[^\n]*\bCORS_MAX_AGE"),
+    match=Match(
+        kind="text",
+        regex=r"from\s+odoo\.http\s+import\s+[^\n]*\bCORS_MAX_AGE",
+        skip_in_guarded_import=True,
+    ),
 )
 
 # Rules whose matcher is structural rather than declarative: the scanner
@@ -407,6 +417,12 @@ REGISTRY: tuple[Rule, ...] = (
 )
 
 RULES_BY_ID: dict[str, Rule] = {rule.id: rule for rule in REGISTRY}
+
+# Version of the rules registry itself. Bump it whenever a rule is added,
+# changed or retired so tool consumers can tell which ruleset produced their
+# findings. Semantic versioning on the ruleset: major for a rule retire
+# semantic change (metadata text, doc links, a new rule).
+REGISTRY_VERSION = "1.1.0"
 
 
 def series_key(series: str) -> tuple[int, ...]:

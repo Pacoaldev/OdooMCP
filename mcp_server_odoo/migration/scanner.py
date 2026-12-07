@@ -397,6 +397,12 @@ class _PythonRuleVisitor(ast.NodeVisitor):
         self.attr_calls: list[tuple[str, str, int]] = []  # (receiver, name, lineno)
         self.kwargs: list[tuple[str, int]] = []
         self.definitions: list[tuple[str, int]] = []
+        # Import lines inside an ``except ImportError`` handler: a compat
+        # fallback is correct porting, so line-based findings there stay
+        # silent. A line that an import occupies can only yield import
+        # findings, so no per-rule flag is needed: call or definition rules
+        # never match an import line.
+        self.guarded_import_lines: set[int] = set()
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
@@ -416,6 +422,40 @@ class _PythonRuleVisitor(ast.NodeVisitor):
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self.definitions.append((node.name, node.lineno))
+        self.generic_visit(node)
+
+    def visit_Try(self, node: ast.Try) -> None:
+        """Collect imports in a working compat fallback only.
+        Suppression applies to the ``try`` body and to the body of handlers
+        that catch ImportError exactly ("import both sides of the fallback").
+        ``else``/``finally`` suites and deferred function bodies are NOT
+        protected by the handler — an import failing there still aborts the
+        registry — so walking them is off-limits.
+        """
+        # Which statements are inside the try body (or a guarded handler body)
+        # is decided by ownership walk, not ast.walk over the whole node.
+        import_error_handlers = [
+            handler
+            for handler in node.handlers
+            if (isinstance(handler.type, ast.Name) and handler.type.id == "ImportError")
+            or (isinstance(handler.type, ast.Attribute) and handler.type.attr == "ImportError")
+        ]
+        if import_error_handlers:
+            scopes = [node.body]
+            for handler in import_error_handlers:
+                scopes.append(handler.body)
+            for scope in scopes:
+                for stmt in scope:
+                    # A nested function or class may legally defer its own
+                    # imports, so they are not protected by the except
+                    # handler: descend only into plain statements (assign,
+                    # nested try, etc.), stopping at function/class bodies.
+                    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        continue
+                    for child in ast.walk(stmt):
+                        if isinstance(child, (ast.Import, ast.ImportFrom)):
+                            to_line = child.end_lineno or child.lineno
+                            self.guarded_import_lines.update(range(child.lineno, to_line + 1))
         self.generic_visit(node)
 
 
@@ -461,6 +501,7 @@ def scan_python(path: Path, module: str, target: str) -> tuple[list[Finding], li
     text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
 
+    visitor = _PythonRuleVisitor()
     try:
         tree = ast.parse(text, filename=str(path))
     except SyntaxError as exc:
@@ -475,7 +516,6 @@ def scan_python(path: Path, module: str, target: str) -> tuple[list[Finding], li
         tree = None
 
     if tree is not None:
-        visitor = _PythonRuleVisitor()
         visitor.visit(tree)
         for rule in rules_for("python", target):
             if rule.match.kind == "text":
@@ -489,10 +529,17 @@ def scan_python(path: Path, module: str, target: str) -> tuple[list[Finding], li
         pattern = rule.match.compiled()
         if pattern is None:
             continue
+        # Import-shaped rules opted into guarded-import suppression (see
+        # Match.skip_in_guarded_import): inside a working try/except
+        # ImportError fallback both sides of the shim are correct porting.
+        # Unrelated text rules still fire on those lines.
+        suppress_guarded = rule.match.skip_in_guarded_import
         # Comments and docstrings are the documentation a porting developer
         # reads, so a mention there is still worth flagging: it usually means
         # the old API is still in use nearby.
         for offset, line in enumerate(lines, start=1):
+            if suppress_guarded and offset in visitor.guarded_import_lines:
+                continue
             if pattern.search(line):
                 findings.append(_finding(rule, module, path, offset, line.strip()))
 
