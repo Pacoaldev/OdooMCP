@@ -311,7 +311,8 @@ docker run --rm -p 8000:8000 \
 
 > ⚠️ **Security**: the HTTP transport has no built-in authentication — anyone who can reach the port gets Odoo access through the server's credentials. Publish the port only on trusted networks, or front it with an authenticating reverse proxy. See [Transports](#transports).
 
-The image is also available on GHCR: `ghcr.io/pacoaldev/odoomcp`
+The image is also published to GHCR on every release, with or without Docker Hub
+credentials: `ghcr.io/pacoaldev/odoomcp`
 </details>
 
 <details>

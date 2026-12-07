@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- Docker workflow: publishing semver Docker tags from a manual (`workflow_dispatch`) run.
+### Fixed
+- Docker publish no longer fails with `Error: Username and password required` when Docker Hub secrets are absent: Docker Hub login/push is now optional and the image goes to GHCR only (via a 'Resolve image targets' step that checks `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`).
 
 ## [1.0.2] - 2026-11-17
 

@@ -317,7 +317,8 @@ docker run --rm -p 8000:8000 \
 > puerto solo en redes de confianza, o ponlo detrás de un proxy inverso con autenticación.
 > Consulta [Transportes](#transportes).
 
-La imagen también está disponible en GHCR: `ghcr.io/pacoaldev/odoomcp`
+La imagen también está publicada en GHCR en cada versión, con o sin credenciales de
+Docker Hub: `ghcr.io/pacoaldev/odoomcp`
 </details>
 
 <details>
