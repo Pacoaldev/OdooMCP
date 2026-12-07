@@ -9,8 +9,15 @@ even inside a try block.
 import tempfile
 from pathlib import Path
 
+from mcp_server_odoo.migration import scanner as scanner_mod
 from mcp_server_odoo.migration.rules import get_rule
-from mcp_server_odoo.migration.scanner import scan_python
+from mcp_server_odoo.migration.scanner import (
+    discover_modules,
+    is_module_dir,
+    scan_addons,
+    scan_module,
+    scan_python,
+)
 
 
 def _scan(source: str):
@@ -53,3 +60,192 @@ def test_bare_except_keeps_reporting():
     source = "try:\n    from odoo.http import CORS_MAX_AGE\nexcept Exception:\n    pass\n"
     rules, _ = _scan(source)
     assert CORS_RULE.id in rules
+
+
+# --------------------------------------------------------------------------
+# T2 coverage: manifest, security CSV, XML, discovery and scan_addons paths.
+# --------------------------------------------------------------------------
+
+
+MANIFEST_GOOD = (
+    "{'name': 'Demo', 'version': '20.0.1.0.0', 'depends': ['base'], 'installable': True}"
+)
+MANIFEST_OLD = "{'name': 'Demo', 'version': '19.0.1.0.0', 'depends': ['base'], 'installable': True}"
+
+
+def _write_mod(tmp_path, name="demo", manifest=MANIFEST_GOOD, extra=None, security=None, xml=None):
+    root = tmp_path / "root"
+    mod = root / name
+    mod.mkdir(parents=True)
+    (mod / "__manifest__.py").write_text(manifest, encoding="utf-8")
+    if security:
+        sec = mod / "security"
+        sec.mkdir(exist_ok=True)
+        (sec / "ir.access.csv").write_text(security, encoding="utf-8")
+    if xml:
+        views = mod / "views"
+        views.mkdir(exist_ok=True)
+        (views / "demo.xml").write_text(xml, encoding="utf-8")
+    if extra:
+        for fname, content in extra.items():
+            target = mod / fname
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+    return root, mod
+
+
+def _findings(scan_result, rid):
+    out = []
+    for m in scan_result.modules:
+        out.extend(f for f in m.findings if f.rule_id == rid)
+    return out
+
+
+class TestManifest:
+    def test_manifest_bad_literal_reported_as_error(self, tmp_path):
+        root, mod = _write_mod(tmp_path, manifest="{'name': 'Demo', broken")
+        res = scan_addons([root])
+        assert res.modules and res.modules[0].errors
+        assert "not a Python dict literal" in res.modules[0].errors[0]["error"]
+
+    def test_manifest_old_version_rule_fires(self, tmp_path):
+        root, _mod = _write_mod(tmp_path, manifest=MANIFEST_OLD)
+        res = scan_addons([root])
+        assert any(f.rule_id == "ODOO20001" for f in res.modules[0].findings)
+
+
+class TestSecurityCsv:
+    LEGACY = (
+        "id,name,model_id,group_id/id,perm_read,perm_write,perm_create,perm_unlink\n"
+        "a,demo.model,model_demo,,1,1,1,0\n"
+    )
+    BAD_OP = "id,name,model_id,group_id/id,operation\na,demo.model,model_demo,,xyz\n"
+    MISSING = "id,name\na,demo.model\n"
+    EMPTY = ""
+
+    def test_legacy_columns(self, tmp_path):
+        _root, mod = _write_mod(tmp_path, security=self.LEGACY)
+        res = scan_module(mod, "20.0")
+        assert any(f.rule_id == "ODOO20018" for f in res.findings)
+
+    def test_bad_operation_with_line_number(self, tmp_path):
+        _root, mod = _write_mod(tmp_path, security=self.BAD_OP)
+        res = scan_module(mod, "20.0")
+        hits = [f for f in res.findings if f.rule_id == "ODOO20017"]
+        assert hits and hits[0].line == 2
+
+    def test_missing_column(self, tmp_path):
+        _root, mod = _write_mod(tmp_path, security=self.MISSING)
+        res = scan_module(mod, "20.0")
+        assert any(f.rule_id == "ODOO20016" for f in res.findings)
+
+    def test_empty_csv_error(self, tmp_path):
+        # An empty file IS a file to scan, named right: the CSV reader sees
+        # no header and the scanner reports an error for the module.
+        root, mod = _write_mod(tmp_path)
+        sec = mod / "security"
+        sec.mkdir()
+        (sec / "ir.access.csv").write_text("", encoding="utf-8")
+        res = scan_module(mod, "20.0")
+        assert res.errors, "expected an error for the empty CSV"
+        assert any("empty CSV" in e["error"] for e in res.errors)
+
+    def test_legacy_ir_model_access_file_name(self, tmp_path):
+        root, mod = _write_mod(tmp_path)
+        sec = mod / "security"
+        sec.mkdir()
+        (sec / "ir.model.access.csv").write_text("id,name\nx,y\n", encoding="utf-8")
+        res = scan_module(mod, "20.0")
+        assert any(f.rule_id == "ODOO20002" for f in res.findings)
+
+
+class TestXml:
+    def test_ir_rule_reference_reported(self, tmp_path):
+        xml = (
+            "<odoo>\n"
+            '  <record model="ir.rule" id="some_rule">\n'
+            '    <field name="domain_foo">[]</field>\n'
+            "  </record>\n"
+            "</odoo>\n"
+        )
+        root, _mod = _write_mod(tmp_path, xml=xml)
+        res = scan_addons([root])
+        assert _findings(res, "ODOO20015")
+        f = _findings(res, "ODOO20015")[0]
+        assert f.line == 2
+
+    def test_xml_text_rules_attribution(self, tmp_path):
+        xml = '<odoo>\n  <template id="x">fa fa-truck</template>\n</odoo>\n'
+        root, _mod = _write_mod(tmp_path, xml=xml)
+        res = scan_addons([root])
+        hits = _findings(res, "ODOO20014")
+        assert hits  # font awesome rule fires on xml too
+
+
+class TestDiscovery:
+    def test_root_is_a_module(self, tmp_path):
+        _root, mod = _write_mod(tmp_path)
+        found, skipped = discover_modules(mod)
+        assert found == [mod] and skipped == []
+
+    def test_nested_modules_are_found(self, tmp_path):
+        root, _mod = _write_mod(tmp_path)
+        nested_root = root / "nested"
+        nested_root.mkdir()
+        (nested_root / "inner").mkdir()
+        (nested_root / "inner" / "__manifest__.py").write_text(MANIFEST_GOOD, encoding="utf-8")
+        found, _skipped = discover_modules(root)
+        names = {p.name for p in found}
+        assert "demo" in names and "inner" in names
+
+    def test_skip_dirs_pruned(self, tmp_path):
+        root, _mod = _write_mod(tmp_path)
+        junk = root / ".git"
+        junk.mkdir(exist_ok=True)
+        (junk / "ghost").mkdir(exist_ok=True)
+        (junk / "ghost" / "__manifest__.py").write_text(MANIFEST_GOOD, encoding="utf-8")
+        _found, skipped = discover_modules(root)
+        assert any(".git" in s for s in skipped)
+
+    def test_is_module_dir(self, tmp_path):
+        _root, mod = _write_mod(tmp_path)
+        assert is_module_dir(mod)
+        empty = tmp_path / "plain"
+        empty.mkdir()
+        assert not is_module_dir(empty)
+
+
+class TestScanAddonsEdges:
+    def test_missing_root_reported(self, tmp_path):
+        res = scan_addons([tmp_path / "missing_root"], "20.0")
+        assert any("root does not exist" in e["error"] for e in res.errors)
+
+    def test_root_is_a_file_reported(self, tmp_path):
+        f = tmp_path / "notadir.txt"
+        f.write_text("x", encoding="utf-8")
+        res = scan_addons([f], "20.0")
+        assert any("not a directory" in e["error"] for e in res.errors)
+
+    def test_modules_filter_limits(self, tmp_path):
+        root, _mod = _write_mod(tmp_path)
+        other = root / "other"
+        other.mkdir()
+        (other / "__manifest__.py").write_text(MANIFEST_GOOD, encoding="utf-8")
+        res = scan_addons([root], "20.0", modules=["demo"])
+        assert {m.module for m in res.modules} == {"demo"}
+
+    def test_oserror_from_scan_module_is_collected(self, tmp_path, monkeypatch):
+        root, _mod = _write_mod(tmp_path)
+
+        def boom(_dir, _target="20.0"):
+            raise OSError("disk exploded")
+
+        monkeypatch.setattr(scanner_mod, "scan_module", boom)
+        res = scanner_mod.scan_addons([root], "20.0")
+        assert any("disk exploded" in e["error"] for e in res.errors)
+
+    def test_counts_aggregate(self, tmp_path):
+        root, _mod = _write_mod(tmp_path, manifest=MANIFEST_OLD)
+        res = scan_addons([root])
+        assert res.counts["modules"] == 1
+        assert res.counts["error"] >= 1
