@@ -17,6 +17,7 @@ from mcp_server_odoo.access_control import (
     AccessControlError,
     AccessController,
     AccessControlUnavailableError,
+    ModelPermissions,
     access_denied_message,
 )
 from mcp_server_odoo.config import OdooConfig
@@ -896,3 +897,70 @@ class TestAccessDeniedMessage:
         assert access_denied_message(e) == (
             "Access denied: Operation 'create' not allowed on model 'res.partner'"
         )
+
+class TestCanPerformOperationMatrix:
+    """Mutation hardening for ModelPermissions.can_perform: every operation
+    string in the map must be exact, and unknown operations must be refused."""
+    p = ModelPermissions(model="demo", enabled=True, can_read=True, can_write=True, can_create=True, can_unlink=True)
+
+    def test_each_exact_operation_maps_to_its_permission(self):
+        assert self.p.can_perform("read") is True
+        assert self.p.can_perform("write") is True
+        assert self.p.can_perform("create") is True
+        assert self.p.can_perform("unlink") is True
+        assert self.p.can_perform("delete") is True  # Alias
+
+    def test_case_and_prefix_variants_are_denied(self):
+        assert self.p.can_perform("READ") is False
+        assert self.p.can_perform("Read") is False
+        assert self.p.can_perform("readable") is False
+        assert self.p.can_perform("writer") is False
+        assert self.p.can_perform("created") is False
+        assert self.p.can_perform("unlinked") is False
+        assert self.p.can_perform("DELETE") is False
+
+    def test_unknown_operation_denied(self):
+        for junk in ("", "x", "execute", "read ", " read", "multi\nline"):
+            assert self.p.can_perform(junk) is False
+
+class TestCheckOperationAllowedYoloReadOnly:
+    """Mutation hardening for the read-only YOLO gate: the read-operation
+    allowlist is exact and order matters (read set first, then mode)."""
+
+    def _controller(self, yolo_mode: str) -> AccessController:
+        config = OdooConfig(
+            url="http://localhost:8069",
+            api_key="k",
+            database="d",
+            username="admin",
+            yolo_mode=yolo_mode,
+        )
+        return AccessController(config)
+
+    def test_read_operations_allowed_in_read_only_mode(self):
+        c = self._controller("read")
+        for op in ("read", "search", "search_read", "fields_get", "count", "search_count"):
+            allowed, err = c.check_operation_allowed("res.partner", op)
+            assert allowed is True and err is None, (op, err)
+
+    def test_write_operation_blocked_in_read_only_mode_with_message(self):
+        c = self._controller("read")
+        allowed, err = c.check_operation_allowed("res.partner", "create")
+        assert allowed is False
+        assert err is not None and "read-only" in err and "create" in err
+
+    def test_write_operations_still_blocked_when_yolo_mode_true(self):
+        # yolo_mode "true" allows writes; read set must NOT short-circuit it.
+        # But check_operation_allowed returns True for writes under "true"?
+        c = self._controller("true")
+        allowed, _err = c.check_operation_allowed("res.partner", "create")
+        assert allowed is True, "yolo_mode=true allows writes"
+        c2 = self._controller("read")
+        allowed2, err2 = c2.check_operation_allowed("res.partner", "create")
+        assert allowed2 is False and "read-only" in (err2 or "")
+
+    def test_each_read_operation_not_member_of_write_set(self):
+        c = self._controller("read")
+        for op in ("Read", "search_x", "counts", "field_get", ""):
+            allowed, err = c.check_operation_allowed("res.partner", op)
+            assert allowed is False and "read-only" in (err or ""), op

@@ -116,3 +116,39 @@ ignore = ["E501"]
 
 [tool.ruff.format]
 quote-style = "double"
+
+[dependency-groups]
+dev = [
+    "mutmut>=3.10.0",
+]
+
+[tool.mutmut]
+source_paths = ["mcp_server_odoo/access_control.py", "mcp_server_odoo/field_security.py"]
+# The vendored deps of the two mutated modules: without them the mutants
+# tree cannot import the package. Copied verbatim, not mutated.
+also_copy = [
+    "mcp_server_odoo/__init__.py",
+    "mcp_server_odoo/__init__.py",
+    "mcp_server_odoo/__main__.py",
+    "mcp_server_odoo/binary_reads.py",
+    "mcp_server_odoo/config.py",
+    "mcp_server_odoo/error_handling.py",
+    "mcp_server_odoo/error_sanitizer.py",
+    "mcp_server_odoo/file_types.py",
+    "mcp_server_odoo/formatters.py",
+    "mcp_server_odoo/json2_client.py",
+    "mcp_server_odoo/json_values.py",
+    "mcp_server_odoo/logging_config.py",
+    "mcp_server_odoo/odoo_connection.py",
+    "mcp_server_odoo/odoo_errors.py",
+    "mcp_server_odoo/performance.py",
+    "mcp_server_odoo/resources.py",
+    "mcp_server_odoo/schemas.py",
+    "mcp_server_odoo/server.py",
+    "mcp_server_odoo/tools.py",
+    "mcp_server_odoo/migration",
+    "mcp_server_odoo/uri_schema.py",
+    "mcp_server_odoo/user_context.py",
+]
+pytest_add_cli_args_test_selection = ["tests/test_access_control.py", "tests/test_smart_fields.py"]
+debug = true
