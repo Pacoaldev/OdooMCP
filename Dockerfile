@@ -3,9 +3,14 @@ FROM python:3.12-slim-bookworm AS builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
-COPY pyproject.toml README.md ./
+# Dependency layers first, source last: until a source file changes the
+# install layer stays cached and every build reuses the resolved deps.
+COPY pyproject.toml uv.lock README.md ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system --no-deps . && uv pip install --system .
 COPY mcp_server_odoo/ mcp_server_odoo/
-RUN uv pip install --system --no-cache .
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system .
 
 FROM python:3.12-slim-bookworm
 
