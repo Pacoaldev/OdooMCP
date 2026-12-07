@@ -397,6 +397,12 @@ class _PythonRuleVisitor(ast.NodeVisitor):
         self.attr_calls: list[tuple[str, str, int]] = []  # (receiver, name, lineno)
         self.kwargs: list[tuple[str, int]] = []
         self.definitions: list[tuple[str, int]] = []
+        # Import lines inside an ``except ImportError`` handler: a compat
+        # fallback is correct porting, so line-based findings there stay
+        # silent. A line that an import occupies can only yield import
+        # findings, so no per-rule flag is needed: call or definition rules
+        # never match an import line.
+        self.guarded_import_lines: set[int] = set()
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
@@ -416,6 +422,26 @@ class _PythonRuleVisitor(ast.NodeVisitor):
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self.definitions.append((node.name, node.lineno))
+        self.generic_visit(node)
+
+    def visit_Try(self, node: ast.Try) -> None:
+        guarded = False
+        for handler in node.handlers:
+            exc = handler.type
+            guarded = (
+                guarded
+                or (isinstance(exc, ast.Name) and exc.id == "ImportError")
+                or (isinstance(exc, ast.Attribute) and exc.attr == "ImportError")
+            )
+        # Both sides of the fallback are safe: the deprecated import in the
+        # ``try`` body raises the ImportError the handler catches, and the
+        # replacement import in the handler body is the new location. A whole
+        # node walk covers multi-line import statements and continuation lines.
+        if guarded:
+            for child in ast.walk(node):
+                if isinstance(child, (ast.Import, ast.ImportFrom)):
+                    to_line = child.end_lineno or child.lineno
+                    self.guarded_import_lines.update(range(child.lineno, to_line + 1))
         self.generic_visit(node)
 
 
@@ -461,6 +487,7 @@ def scan_python(path: Path, module: str, target: str) -> tuple[list[Finding], li
     text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
 
+    visitor = _PythonRuleVisitor()
     try:
         tree = ast.parse(text, filename=str(path))
     except SyntaxError as exc:
@@ -475,7 +502,6 @@ def scan_python(path: Path, module: str, target: str) -> tuple[list[Finding], li
         tree = None
 
     if tree is not None:
-        visitor = _PythonRuleVisitor()
         visitor.visit(tree)
         for rule in rules_for("python", target):
             if rule.match.kind == "text":
@@ -493,6 +519,8 @@ def scan_python(path: Path, module: str, target: str) -> tuple[list[Finding], li
         # reads, so a mention there is still worth flagging: it usually means
         # the old API is still in use nearby.
         for offset, line in enumerate(lines, start=1):
+            if offset in visitor.guarded_import_lines:
+                continue
             if pattern.search(line):
                 findings.append(_finding(rule, module, path, offset, line.strip()))
 
