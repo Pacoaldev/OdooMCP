@@ -898,10 +898,14 @@ class TestAccessDeniedMessage:
             "Access denied: Operation 'create' not allowed on model 'res.partner'"
         )
 
+
 class TestCanPerformOperationMatrix:
     """Mutation hardening for ModelPermissions.can_perform: every operation
     string in the map must be exact, and unknown operations must be refused."""
-    p = ModelPermissions(model="demo", enabled=True, can_read=True, can_write=True, can_create=True, can_unlink=True)
+
+    p = ModelPermissions(
+        model="demo", enabled=True, can_read=True, can_write=True, can_create=True, can_unlink=True
+    )
 
     def test_each_exact_operation_maps_to_its_permission(self):
         assert self.p.can_perform("read") is True
@@ -922,6 +926,7 @@ class TestCanPerformOperationMatrix:
     def test_unknown_operation_denied(self):
         for junk in ("", "x", "execute", "read ", " read", "multi\nline"):
             assert self.p.can_perform(junk) is False
+
 
 class TestCheckOperationAllowedYoloReadOnly:
     """Mutation hardening for the read-only YOLO gate: the read-operation
