@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- Docker workflow: publishing semver Docker tags from a manual (`workflow_dispatch`) run.
+- `migration_rules` now reports `registry_version` alongside count/target, so consumers know which ruleset produced their findings.
+- Mutation testing config for `access_control.py` / `field_security.py` plus anti-mutant tests: exact operation strings in `can_perform` and the YOLO read-only allowlist are now asserted in both directions.
+### Changed
+- Migration scanner no longer fires import-shaped rules (e.g. ODOO20019) on imports inside a working `try/except ImportError` compat fallback: suppression covers only the try body and the matching handler body (imports in `else`/`finally` suites or deferred function bodies still report), and unrelated text rules (e.g. ODOO20009 `.datas`) keep firing on those lines.
+- Scanner test suite extended with 26 tests (manifest, security CSV, XML, discovery, scan_addons edges): `scanner.py` coverage 76% → 94%.
+### Perf
+- Docker image: dependency layer installs from a `--require-hashes` requirements export pinned to `uv.lock` and is cached behind the lockfile + uv cache mount; the project itself installs after the source copy. Second build with unchanged deps is fully cache-hit.
+- CI: all four install jobs key the uv cache on `uv.lock` and share `UV_CACHE_DIR`.
 ### Fixed
+- Docker workflow: publishing semver Docker tags from a manual (`workflow_dispatch`) run.
 - Docker publish no longer fails with `Error: Username and password required` when Docker Hub secrets are absent: Docker Hub login/push is now optional and the image goes to GHCR only (via a 'Resolve image targets' step that checks `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`).
 
 ## [1.0.2] - 2026-11-17
