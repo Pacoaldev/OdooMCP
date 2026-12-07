@@ -408,6 +408,12 @@ REGISTRY: tuple[Rule, ...] = (
 
 RULES_BY_ID: dict[str, Rule] = {rule.id: rule for rule in REGISTRY}
 
+# Version of the rules registry itself. Bump it whenever a rule is added,
+# changed or retired so tool consumers can tell which ruleset produced their
+# findings. Semantic versioning on the ruleset: major for a rule retire
+# semantic change (metadata text, doc links, a new rule).
+REGISTRY_VERSION = "1.1.0"
+
 
 def series_key(series: str) -> tuple[int, ...]:
     """Turn '20.0' into (20, 0) so series compare numerically."""

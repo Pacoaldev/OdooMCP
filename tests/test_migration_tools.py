@@ -236,3 +236,10 @@ class TestMigrationRules(MigrationFixtureMixin):
 
         assert result["target"] == "21.0"
         assert result["count"] == len(result["rules"])
+
+class TestRulesVersion(MigrationFixtureMixin):
+    async def test_rules_response_carries_registry_version(self, make_handler):
+        handler = make_handler()
+        result = await handler._handle_migration_rules_tool()
+        assert isinstance(result.get("registry_version"), str)
+        assert result["registry_version"].count(".") == 2  # semver-ish x.y.z

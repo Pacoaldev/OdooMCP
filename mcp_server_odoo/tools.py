@@ -59,7 +59,7 @@ from .file_types import inline_image_type, is_inline_image_type, is_text_mimetyp
 from .formatters import MAX_RELATED_ITEMS
 from .json_values import scrub_json_fields
 from .logging_config import get_logger, perf_logger
-from .migration import rule_inventory, scan_addons
+from .migration import REGISTRY_VERSION, rule_inventory, scan_addons
 from .odoo_connection import (
     ACCESS_ERROR_FAULT_CODE,
     XMLRPC_MAX_INT,
@@ -4993,10 +4993,11 @@ class OdooToolHandler:
     async def _handle_migration_rules_tool(self, ctx=None) -> Dict[str, Any]:
         """Handle migration_rules tool request: the full rule registry."""
         rules = rule_inventory()
-        await self._ctx_info(ctx, f"Listing {len(rules)} migration rules")
+        await self._ctx_info(ctx, f"Listing {len(rules)} migration rules ({REGISTRY_VERSION})")
         return {
             "target": self.config.migration_target,
             "count": len(rules),
+            "registry_version": REGISTRY_VERSION,
             "rules": rules,
         }
 
