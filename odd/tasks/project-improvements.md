@@ -39,3 +39,6 @@ T6  S6  Dockerfile: capa de deps cacheada.                             Dockerfil
 L1. «Mira a ver si encuentras alguna mejora para lo que ya tenemos. Proponme mejoras
     que podamos aplicar a este proyecto. Utiliza si necesitas la skill que sea para ello»
 L2. Usuario seleccionó las 6 filas de la tabla `mejoras-odoomcp` (opción: aplicar todas).
+## Log (evidencia de ejecución)
+L3. Rama `improvements/scanner-ci`. Commits: 0f390dc docs feature doc → b1add6f fix guarded import (RED→GREEN, 4 tests) → e21778f feat registry_version (REGISTRY_VERSION="1.1.0") → 68b2664 perf(docker) capa deps cacheada (build 2º run 0.9s CACHED; imagen verificada --version) → 5be1768 ci cache uv (cache-dependency-glob: uv.lock x4 jobs, --cache-dir UV_CACHE_DIR) → ab3ff9e test scanner coverage (22 tests; scanner.py 81%→94%) → 0ec59de test mutmut hardening (mutmut config + 8 tests anti-mutantes: can_perform exact strings + YOLO read gate both directions; 886 mutantes, 300 killed, 283 survived — casi todos mutaciones a None en request plumbing).
+L4. Suite final: 1830 passed, 216 deselected. ruff check/format limpio en mcp_server_odoo y tests (los 5 files a reformatear + F841 son en mutmut/deps externos: falsos por artefactos de mutmut ya borrados).
