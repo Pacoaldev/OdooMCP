@@ -54,6 +54,12 @@ class Match:
     regex: str = ""
     forbidden: str = ""
     expected_prefix: str = ""
+    # For text rules: True means the regex matches an import statement, so
+    # findings on a line inside a working ``try/except ImportError`` fallback
+    # are noise from the other side of the shim. Import-shape rules opt in;
+    # every other text rule keeps firing on guarded lines (e.g. an unrelated
+    # ``record.datas`` mention inside a try block is still worth reporting).
+    skip_in_guarded_import: bool = False
 
     def compiled(self) -> Optional[re.Pattern[str]]:
         if self.kind == "text" and self.regex:
@@ -370,7 +376,11 @@ CORS_MAX_AGE_MOVED = Rule(
         "whole registry and takes the database down, not just the module."
     ),
     doc="https://www.odoo.com/documentation/20.0/developer/reference/http.html",
-    match=Match(kind="text", regex=r"from\s+odoo\.http\s+import\s+[^\n]*\bCORS_MAX_AGE"),
+    match=Match(
+        kind="text",
+        regex=r"from\s+odoo\.http\s+import\s+[^\n]*\bCORS_MAX_AGE",
+        skip_in_guarded_import=True,
+    ),
 )
 
 # Rules whose matcher is structural rather than declarative: the scanner

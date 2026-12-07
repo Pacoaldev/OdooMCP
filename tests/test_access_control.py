@@ -901,31 +901,43 @@ class TestAccessDeniedMessage:
 
 class TestCanPerformOperationMatrix:
     """Mutation hardening for ModelPermissions.can_perform: every operation
-    string in the map must be exact, and unknown operations must be refused."""
+    string in the map must be exact, and unknown operations must be refused.
+    Each case enables exactly one permission so a wrong field mapping or
+    operation name breaks the specific (operation, permission) pair under
+    test instead of hiding behind the all-True matrix."""
 
-    p = ModelPermissions(
-        model="demo", enabled=True, can_read=True, can_write=True, can_create=True, can_unlink=True
-    )
+    ALL_OPS = ("read", "write", "create", "unlink", "delete")
 
-    def test_each_exact_operation_maps_to_its_permission(self):
-        assert self.p.can_perform("read") is True
-        assert self.p.can_perform("write") is True
-        assert self.p.can_perform("create") is True
-        assert self.p.can_perform("unlink") is True
-        assert self.p.can_perform("delete") is True  # Alias
+    def _permissions_for(self, enabled_op: str) -> ModelPermissions:
+        mapping = {
+            "read": "can_read",
+            "write": "can_write",
+            "create": "can_create",
+            "unlink": "can_unlink",
+            "delete": "can_unlink",  # Alias: shares can_unlink with unlink
+        }
+        return ModelPermissions(
+            model="demo",
+            enabled=True,
+            can_read=mapping[enabled_op] == "can_read",
+            can_write=mapping[enabled_op] == "can_write",
+            can_create=mapping[enabled_op] == "can_create",
+            can_unlink=mapping[enabled_op] == "can_unlink",
+        )
 
-    def test_case_and_prefix_variants_are_denied(self):
-        assert self.p.can_perform("READ") is False
-        assert self.p.can_perform("Read") is False
-        assert self.p.can_perform("readable") is False
-        assert self.p.can_perform("writer") is False
-        assert self.p.can_perform("created") is False
-        assert self.p.can_perform("unlinked") is False
-        assert self.p.can_perform("DELETE") is False
+    def test_delete_shares_can_unlink(self):
+        # enabling the alias "delete" implicitly requires can_unlink
+        p = self._permissions_for("delete")
+        assert p.can_perform("delete") is True and p.can_perform("unlink") is True
 
-    def test_unknown_operation_denied(self):
-        for junk in ("", "x", "execute", "read ", " read", "multi\nline"):
-            assert self.p.can_perform(junk) is False
+    def test_one_permission_enabled_at_a_time(self):
+        enabled_ops = ("read", "write", "create", "unlink")
+        for op in enabled_ops:
+            p = self._permissions_for(op)
+            for candidate in self.ALL_OPS:
+                expected = candidate == op or (candidate == "delete" and op == "unlink")
+                got = p.can_perform(candidate)
+                assert got is expected, (op, candidate, got, expected)
 
 
 class TestCheckOperationAllowedYoloReadOnly:

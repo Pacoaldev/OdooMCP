@@ -249,3 +249,75 @@ class TestScanAddonsEdges:
         res = scan_addons([root])
         assert res.counts["modules"] == 1
         assert res.counts["error"] >= 1
+
+
+class TestGuardedImportScope:
+    """Suppression is limited to the try body and ImportError handler body:
+    imports in else/finally suites or deferred function bodies keep firing."""
+
+    def test_finally_import_still_reported(self):
+        source = (
+            "try:\n"
+            "    import logging\n"
+            "except ImportError:\n"
+            "    logging = None\n"
+            "finally:\n"
+            "    from odoo.http import CORS_MAX_AGE\n"
+        )
+        rules, _ = _scan(source)
+        assert "ODOO20019" in rules, "an import protected by finally only is NOT a compat fallback"
+
+    def test_else_import_still_reported(self):
+        source = (
+            "try:\n"
+            "    import logging\n"
+            "except ImportError:\n"
+            "    logging = None\n"
+            "else:\n"
+            "    from odoo.http import CORS_MAX_AGE\n"
+        )
+        rules, _ = _scan(source)
+        assert "ODOO20019" in rules
+
+    def test_deferred_import_in_nested_def_still_reported(self):
+        source = (
+            "try:\n"
+            "    import logging\n"
+            "except ImportError:\n"
+            "    def handler():\n"
+            "        from odoo.http import CORS_MAX_AGE\n"
+            "    logging = handler\n"
+        )
+        rules, _ = _scan(source)
+        assert "ODOO20019" in rules, "a deferred import is not protected by the except handler"
+
+    def test_two_branch_fallback_still_suppressed(self):
+        source = (
+            "try:\n"
+            "    from odoo.http import CORS_MAX_AGE\n"
+            "except ImportError:\n"
+            "    from odoo.http.dispatcher import CORS_MAX_AGE\n"
+        )
+        rules, _ = _scan(source)
+        assert "ODOO20019" not in rules
+
+
+class TestGuardedImportRuleScoping:
+    """Suppression applies only to import-shaped rules that opted in; other
+    text rules keep firing on guarded lines."""
+
+    def test_other_text_rule_still_fires_on_guarded_line(self):
+        source = (
+            "try:\n"
+            "    from odoo.http import CORS_MAX_AGE\n"
+            "except ImportError:\n"
+            "    value = record.datas\n"
+        )
+        rules, _ = _scan(source)
+        assert "ODOO20019" not in rules, "guarded import suppressed"
+        assert "ODOO20009" in rules, "unrelated text rule unaffected"
+
+    def test_unguarded_import_still_found(self):
+        source = "from odoo.http import CORS_MAX_AGE\n"
+        rules, _ = _scan(source)
+        assert "ODOO20019" in rules
